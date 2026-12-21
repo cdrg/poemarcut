@@ -15,6 +15,7 @@ from PyQt6.QtCore import QEvent, QObject, QRegularExpression, QSignalBlocker, QS
 from PyQt6.QtGui import (
     QAction,
     QCloseEvent,
+    QCursor,
     QDoubleValidator,
     QFontDatabase,
     QIcon,
@@ -41,6 +42,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSizePolicy,
+    QSpinBox,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -170,6 +172,7 @@ class PoEMarcutGUI(QMainWindow):
     currency_data_ready = pyqtSignal(object)
     # Emitted when keyboard listener stops itself (e.g. stop_key pressed)
     hotkeys_listener_stopped = pyqtSignal()
+    price_notice = pyqtSignal(str)
     # Emitted when a GitHub update check completes: (version: str|None)
     # A non-None version indicates an update is available.
     github_update_ready = pyqtSignal(object)
@@ -241,6 +244,7 @@ class PoEMarcutGUI(QMainWindow):
 
         # Signal used to update the UI from a background thread
         self.hotkeys_listener_stopped.connect(self._on_hotkeys_listener_stopped)
+        self.price_notice.connect(self._show_price_notice)
 
         # Connect signals before starting deferred background work.
         try:
@@ -561,6 +565,33 @@ class PoEMarcutGUI(QMainWindow):
         leftthird_layout.addWidget(self.enter_after_cb, row_idx, 1)
         row_idx += 1
 
+        duplicate_label = QLabel("Prevent duplicates")
+        self.duplicate_cb = QCheckBox()
+        self.duplicate_cb.setAccessibleName(duplicate_label.text())
+        self.duplicate_cb.setToolTip("Copy each item first. Shift + copy key overrides a match once.")
+        duplicate_label.setToolTip(self.duplicate_cb.toolTip())
+        self.duplicate_cb.setChecked(logic_settings.duplicate_protection)
+        self.duplicate_cb.stateChanged.connect(
+            partial(self.process_qcb, "Logic", "duplicate_protection", self.duplicate_cb)
+        )
+        leftthird_layout.addWidget(duplicate_label, row_idx, 0)
+        leftthird_layout.addWidget(self.duplicate_cb, row_idx, 1)
+        row_idx += 1
+
+        interval_label = QLabel("Duplicate interval")
+        interval_label.setToolTip("How long to remember an item after discounting it.")
+        self.duplicate_minutes = QSpinBox()
+        interval_label.setBuddy(self.duplicate_minutes)
+        self.duplicate_minutes.setRange(1, 60)
+        self.duplicate_minutes.setSuffix(" min")
+        self.duplicate_minutes.setValue(logic_settings.duplicate_minutes)
+        self.duplicate_minutes.setEnabled(self.duplicate_cb.isChecked())
+        self.duplicate_cb.toggled.connect(self.duplicate_minutes.setEnabled)
+        self.duplicate_minutes.valueChanged.connect(self._set_duplicate_minutes)
+        leftthird_layout.addWidget(interval_label, row_idx, 0)
+        leftthird_layout.addWidget(self.duplicate_minutes, row_idx, 1)
+        row_idx += 1
+
         # price delay field
         pd_setting_label: QLabel = QLabel("Price delay")
         pd_field_info = logic_settings.__class__.model_fields["price_delay"]
@@ -666,14 +697,10 @@ class PoEMarcutGUI(QMainWindow):
 
         self.side_settings_layout.addLayout(leftthird_layout, 0)
 
-        ### middle panel of settings
-        middle_layout: QVBoxLayout = QVBoxLayout()
-
         ## set up components for Currency settings fields
         currency_settings: settings.CurrencySettings = settings_man.settings.currency
         currency_settings_header: QLabel = QLabel("Currency settings")
         currency_settings_header.setStyleSheet(poe_header_style)
-        middle_layout.addWidget(currency_settings_header)
 
         # assume highest currency field
         ahc_row_layout: QHBoxLayout = QHBoxLayout()
@@ -687,49 +714,38 @@ class PoEMarcutGUI(QMainWindow):
             partial(self.process_qcb, "Currency", "assume_highest_currency", self.assume_highest_currency_cb)
         )
         ahc_row_layout.addWidget(self.assume_highest_currency_cb, stretch=1)
-        middle_layout.addLayout(ahc_row_layout)
 
         # poe1currencies field
-        p1c_list_layout: QVBoxLayout = QVBoxLayout()
         p1c_setting_label: QLabel = QLabel("PoE1 currencies")
         p1c_field_info = currency_settings.__class__.model_fields["poe1currencies"]
         p1c_setting_label.setToolTip(p1c_field_info.description or "")
-        p1c_list_layout.addWidget(p1c_setting_label)
 
         self.p1c_list_widget = QListWidget()
         self._populate_list_widget(self.p1c_list_widget, currency_settings.poe1currencies, "Currency", "poe1currencies")
         self.p1c_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe1currencies", self.p1c_list_widget)
         )
-        p1c_list_layout.addWidget(self.p1c_list_widget)
-        middle_layout.addLayout(p1c_list_layout)
 
         # poe1 currencies button
         self.add_poe1_currency_button: QPushButton = QPushButton("Add PoE1 currency...")
         self.add_poe1_currency_button.setToolTip("Add a PoE1 currency to the conversion list")
         self.add_poe1_currency_button.clicked.connect(self.add_poe1_currency)
-        middle_layout.addWidget(self.add_poe1_currency_button)
 
         # poe2currencies field
-        p2c_list_layout: QVBoxLayout = QVBoxLayout()
         p2c_setting_label: QLabel = QLabel("PoE2 currencies")
         p2c_field_info = currency_settings.__class__.model_fields["poe2currencies"]
         p2c_setting_label.setToolTip(p2c_field_info.description or "")
-        p2c_list_layout.addWidget(p2c_setting_label)
 
         self.p2c_list_widget = QListWidget()
         self._populate_list_widget(self.p2c_list_widget, currency_settings.poe2currencies, "Currency", "poe2currencies")
         self.p2c_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe2currencies", self.p2c_list_widget)
         )
-        p2c_list_layout.addWidget(self.p2c_list_widget)
-        middle_layout.addLayout(p2c_list_layout)
 
         # poe2 currencies button
         self.add_poe2_currency_button: QPushButton = QPushButton("Add PoE2 currency...")
         self.add_poe2_currency_button.setToolTip("Add a PoE2 currency to the conversion list")
         self.add_poe2_currency_button.clicked.connect(self.add_poe2_currency)
-        middle_layout.addWidget(self.add_poe2_currency_button)
 
         # active game field
         ag_setting_label: QLabel = QLabel("Active game")
@@ -737,18 +753,6 @@ class PoEMarcutGUI(QMainWindow):
         ag_setting_label.setToolTip(ag_field_info.description or "")
         self.active_game_le: QLineEdit = QLineEdit(str(currency_settings.active_game))
         self.active_game_le.setReadOnly(True)
-        middle_layout.addWidget(ag_setting_label)
-        middle_layout.addWidget(self.active_game_le)
-
-        middle_layout.addStretch()
-        self.side_settings_layout.addLayout(middle_layout, 1)
-
-        ### right panel of settings
-        rightthird_layout: QVBoxLayout = QVBoxLayout()
-
-        blank_header: QLabel = QLabel("Currency settings")
-        blank_header.setStyleSheet("color: transparent;")
-        rightthird_layout.addWidget(blank_header)
 
         # autoupdate field
         au_row_layout: QHBoxLayout = QHBoxLayout()
@@ -760,14 +764,11 @@ class PoEMarcutGUI(QMainWindow):
         self.autoupdate_cb.setChecked(currency_settings.autoupdate)
         self.autoupdate_cb.stateChanged.connect(partial(self.process_qcb, "Currency", "autoupdate", self.autoupdate_cb))
         au_row_layout.addWidget(self.autoupdate_cb, stretch=1)
-        rightthird_layout.addLayout(au_row_layout)
 
         # poe1leagues field
-        p1l_list_layout: QVBoxLayout = QVBoxLayout()
         p1l_setting_label: QLabel = QLabel("PoE1 leagues")
         p1l_field_info = currency_settings.__class__.model_fields["poe1leagues"]
         p1l_setting_label.setToolTip(p1l_field_info.description or "")
-        p1l_list_layout.addWidget(p1l_setting_label)
 
         self.p1l_list_widget = QListWidget()
         self.p1l_list_widget.setMinimumWidth(160)
@@ -775,21 +776,16 @@ class PoEMarcutGUI(QMainWindow):
         self.p1l_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe1leagues", self.p1l_list_widget)
         )
-        p1l_list_layout.addWidget(self.p1l_list_widget)
-        rightthird_layout.addLayout(p1l_list_layout)
 
         # poe1 leagues button
         self.get_poe1_leagues_button: QPushButton = QPushButton("Get PoE1 leagues")
         self.get_poe1_leagues_button.setToolTip("Replace the PoE1 leagues with the list from GGG")
         self.get_poe1_leagues_button.clicked.connect(self.get_poe1_leagues)
-        rightthird_layout.addWidget(self.get_poe1_leagues_button)
 
         # poe2leagues field
-        p2l_list_layout: QVBoxLayout = QVBoxLayout()
         p2l_setting_label: QLabel = QLabel("PoE2 leagues")
         p2l_field_info = currency_settings.__class__.model_fields["poe2leagues"]
         p2l_setting_label.setToolTip(p2l_field_info.description or "")
-        p2l_list_layout.addWidget(p2l_setting_label)
 
         self.p2l_list_widget = QListWidget()
         self.p2l_list_widget.setMinimumWidth(160)
@@ -797,14 +793,11 @@ class PoEMarcutGUI(QMainWindow):
         self.p2l_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe2leagues", self.p2l_list_widget)
         )
-        p2l_list_layout.addWidget(self.p2l_list_widget)
-        rightthird_layout.addLayout(p2l_list_layout)
 
         # poe2 leagues button
         self.get_poe2_leagues_button: QPushButton = QPushButton("Get PoE2 leagues")
         self.get_poe2_leagues_button.setToolTip("Replace the PoE2 leagues with the list from GGG")
         self.get_poe2_leagues_button.clicked.connect(self.get_poe2_leagues)
-        rightthird_layout.addWidget(self.get_poe2_leagues_button)
 
         # active league field
         al_setting_label: QLabel = QLabel("Active league")
@@ -812,10 +805,31 @@ class PoEMarcutGUI(QMainWindow):
         al_setting_label.setToolTip(al_field_info.description or "")
         self.active_league_le: QLineEdit = QLineEdit(str(currency_settings.active_league))
         self.active_league_le.setReadOnly(True)
-        rightthird_layout.addWidget(al_setting_label)
-        rightthird_layout.addWidget(self.active_league_le)
 
-        self.side_settings_layout.addLayout(rightthird_layout, 1)
+        currency_grid = QGridLayout()
+        currency_grid.setColumnStretch(0, 1)
+        currency_grid.setColumnStretch(1, 1)
+        currency_grid.addWidget(currency_settings_header, 0, 0, 1, 2)
+        currency_grid.addLayout(ahc_row_layout, 1, 0)
+        currency_grid.addLayout(au_row_layout, 1, 1)
+
+        rows = [
+            (p1c_setting_label, p1l_setting_label),
+            (self.p1c_list_widget, self.p1l_list_widget),
+            (self.add_poe1_currency_button, self.get_poe1_leagues_button),
+            (p2c_setting_label, p2l_setting_label),
+            (self.p2c_list_widget, self.p2l_list_widget),
+            (self.add_poe2_currency_button, self.get_poe2_leagues_button),
+            (ag_setting_label, al_setting_label),
+            (self.active_game_le, self.active_league_le),
+        ]
+        for row, (currency_widget, league_widget) in enumerate(rows, start=2):
+            currency_grid.addWidget(currency_widget, row, 0)
+            currency_grid.addWidget(league_widget, row, 1)
+            if isinstance(currency_widget, QListWidget):
+                currency_grid.setRowStretch(row, 1)
+
+        self.side_settings_layout.addLayout(currency_grid, 1)
 
         # React to external setting changes and update widgets
         try:
@@ -1263,6 +1277,13 @@ class PoEMarcutGUI(QMainWindow):
             with QSignalBlocker(self.minimum_discount_currency_combo):
                 self._set_minimum_discount_currency_selection(str(value))
             self.populate_currency_mappings()
+        elif setting == "duplicate_protection":
+            with QSignalBlocker(self.duplicate_cb):
+                self.duplicate_cb.setChecked(bool(value))
+                self.duplicate_minutes.setEnabled(bool(value))
+        elif setting == "duplicate_minutes":
+            with QSignalBlocker(self.duplicate_minutes):
+                self.duplicate_minutes.setValue(int(str(value)))
         elif setting == "enter_after_calcprice":
             with QSignalBlocker(self.enter_after_cb):
                 self.enter_after_cb.setChecked(bool(value))
@@ -1590,6 +1611,43 @@ class PoEMarcutGUI(QMainWindow):
         if a0 is not None:
             a0.accept()
 
+    def _set_duplicate_minutes(self, minutes: int) -> None:
+        self._settings_cache.logic.duplicate_minutes = minutes
+        self._schedule_persist_settings()
+
+    def _show_price_notice(self, message: str) -> None:
+        if not hasattr(self, "_price_toast"):
+            flags = Qt.WindowType
+            self._price_toast = QLabel(
+                None,
+                flags.ToolTip
+                | flags.FramelessWindowHint
+                | flags.WindowDoesNotAcceptFocus
+                | flags.WindowTransparentForInput
+                | flags.WindowStaysOnTopHint,
+            )
+            self._price_toast.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self._price_toast.setStyleSheet(
+                "background: #211d19; color: #ffe4ab; padding: 10px; border: 1px solid #977749; font-size: 13pt"
+            )
+            self._toast_timer = QTimer(self)
+            self._toast_timer.setSingleShot(True)
+            self._toast_timer.timeout.connect(self._price_toast.hide)
+        toast = self._price_toast
+        toast.setText(message)
+        toast.adjustSize()
+        pointer = QCursor.pos()
+        screen = QApplication.screenAt(pointer) or self.screen()
+        if screen:
+            area = screen.availableGeometry()
+            x = pointer.x() - toast.width() // 2
+            y = pointer.y() - toast.height() - 14
+            if y < area.top():
+                y = pointer.y() + 28
+            toast.move(max(area.left(), min(x, area.right() + 1 - toast.width())), y)
+        toast.show()
+        self._toast_timer.start(1800)
+
     def toggle_hotkeys(self) -> None:
         """Enable or disable the keyboard hotkeys listener.
 
@@ -1599,7 +1657,11 @@ class PoEMarcutGUI(QMainWindow):
         """
         if not self.hotkeys_enabled:
             try:
-                listener = keyboard.start_listener(blocking=False, on_stop=self._notify_hotkeys_listener_stopped)
+                listener = keyboard.start_listener(
+                    blocking=False,
+                    on_stop=self._notify_hotkeys_listener_stopped,
+                    notify=self.price_notice.emit,
+                )
             except (RuntimeError, OSError):
                 logger.exception("Failed to start hotkeys listener.")
                 return
