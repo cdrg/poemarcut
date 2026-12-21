@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
-from pynput.keyboard import Key
+import pytest
+from pynput.keyboard import Key, KeyCode
 
 from poemarcut import keyboard as kb
 
@@ -68,12 +69,21 @@ def test_identical_items_at_original_price_are_allowed():
             guard.pasted(90, None, manual=False)
 
 
-def test_guarded_listener(monkeypatch):
+@pytest.mark.parametrize(
+    ("binding", "copy_key", "shifted_key"),
+    [
+        ("f1", Key.f1, Key.f1),
+        ("f7", Key.f7, Key.f7),
+        ("g", KeyCode.from_char("g"), KeyCode.from_char("G")),
+    ],
+)
+def test_guarded_listener(monkeypatch, binding, copy_key, shifted_key):
     guard = kb.DuplicateGuard()
     monkeypatch.setattr(kb, "_guard", guard)
     manager = MagicMock()
     manager.settings = kb.settings.PoEMSettings(keys={}, logic={}, gui={}, currency={})
     manager.settings.logic.duplicate_protection = True
+    manager.settings.keys.copyitem_key = binding
     monkeypatch.setattr(kb.settings, "settings_manager", manager)
     monkeypatch.setattr(kb, "is_poe_game_window", lambda: True)
     listener = MagicMock()
@@ -92,20 +102,20 @@ def test_guarded_listener(monkeypatch):
     release(Key.f2)
     release(Key.f3)
     mouse.hotkey.assert_not_called()
-    release(Key.f1)
+    release(copy_key)
     release(Key.f2)
     release(Key.f2)
     release(Key.f3)
     release(Key.f2)
     release(Key.f3)
-    release(Key.f1)
+    release(copy_key)
     release(Key.f2)
     release(Key.f3)
     assert mouse.rightClick.call_count == 1
     clip.copy.assert_called_once_with("90")
-    assert "Shift+F1" in notice.call_args.args[0]
+    assert f"Shift+{binding.upper()}" in notice.call_args.args[0]
     press(Key.shift_l)
-    release(Key.f1)
+    release(shifted_key)
     release(Key.shift_l)
     release(Key.f2)
     release(Key.f3)

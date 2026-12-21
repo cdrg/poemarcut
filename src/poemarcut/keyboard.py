@@ -161,10 +161,16 @@ class KeyboardListenerManager:
                     force = True
             elif shifts and settings.settings_manager.settings.logic.duplicate_protection:
                 # Wait for Shift release so PoE receives plain Ctrl+C.
-                binding = settings.settings_manager.settings.keys.copyitem_key
+                copy_key = settings.settings_manager.settings.keys.copyitem_key
                 with contextlib.suppress(ValueError):
-                    if binding_matches(key, keyorkeycode_from_str(binding)) and is_poe_game_window():
-                        deferred = key
+                    binding = keyorkeycode_from_str(copy_key)
+                    candidate = key
+                    # Shift can turn a bound "g" into "G". Replay the configured letter.
+                    char = key.char if isinstance(key, KeyCode) else None
+                    if binding[0] == "char" and char and char.casefold() == binding[1].casefold():
+                        candidate = KeyCode.from_char(binding[1])
+                    if binding_matches(candidate, binding) and is_poe_game_window():
+                        deferred = candidate
                         _guard.clear_copy()
                         return True
             should_continue = on_release(key=key, force=force, notify=notify)
