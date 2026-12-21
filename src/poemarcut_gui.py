@@ -697,14 +697,10 @@ class PoEMarcutGUI(QMainWindow):
 
         self.side_settings_layout.addLayout(leftthird_layout, 0)
 
-        ### middle panel of settings
-        middle_layout: QVBoxLayout = QVBoxLayout()
-
         ## set up components for Currency settings fields
         currency_settings: settings.CurrencySettings = settings_man.settings.currency
         currency_settings_header: QLabel = QLabel("Currency settings")
         currency_settings_header.setStyleSheet(poe_header_style)
-        middle_layout.addWidget(currency_settings_header)
 
         # assume highest currency field
         ahc_row_layout: QHBoxLayout = QHBoxLayout()
@@ -718,49 +714,38 @@ class PoEMarcutGUI(QMainWindow):
             partial(self.process_qcb, "Currency", "assume_highest_currency", self.assume_highest_currency_cb)
         )
         ahc_row_layout.addWidget(self.assume_highest_currency_cb, stretch=1)
-        middle_layout.addLayout(ahc_row_layout)
 
         # poe1currencies field
-        p1c_list_layout: QVBoxLayout = QVBoxLayout()
         p1c_setting_label: QLabel = QLabel("PoE1 currencies")
         p1c_field_info = currency_settings.__class__.model_fields["poe1currencies"]
         p1c_setting_label.setToolTip(p1c_field_info.description or "")
-        p1c_list_layout.addWidget(p1c_setting_label)
 
         self.p1c_list_widget = QListWidget()
         self._populate_list_widget(self.p1c_list_widget, currency_settings.poe1currencies, "Currency", "poe1currencies")
         self.p1c_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe1currencies", self.p1c_list_widget)
         )
-        p1c_list_layout.addWidget(self.p1c_list_widget)
-        middle_layout.addLayout(p1c_list_layout)
 
         # poe1 currencies button
         self.add_poe1_currency_button: QPushButton = QPushButton("Add PoE1 currency...")
         self.add_poe1_currency_button.setToolTip("Add a PoE1 currency to the conversion list")
         self.add_poe1_currency_button.clicked.connect(self.add_poe1_currency)
-        middle_layout.addWidget(self.add_poe1_currency_button)
 
         # poe2currencies field
-        p2c_list_layout: QVBoxLayout = QVBoxLayout()
         p2c_setting_label: QLabel = QLabel("PoE2 currencies")
         p2c_field_info = currency_settings.__class__.model_fields["poe2currencies"]
         p2c_setting_label.setToolTip(p2c_field_info.description or "")
-        p2c_list_layout.addWidget(p2c_setting_label)
 
         self.p2c_list_widget = QListWidget()
         self._populate_list_widget(self.p2c_list_widget, currency_settings.poe2currencies, "Currency", "poe2currencies")
         self.p2c_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe2currencies", self.p2c_list_widget)
         )
-        p2c_list_layout.addWidget(self.p2c_list_widget)
-        middle_layout.addLayout(p2c_list_layout)
 
         # poe2 currencies button
         self.add_poe2_currency_button: QPushButton = QPushButton("Add PoE2 currency...")
         self.add_poe2_currency_button.setToolTip("Add a PoE2 currency to the conversion list")
         self.add_poe2_currency_button.clicked.connect(self.add_poe2_currency)
-        middle_layout.addWidget(self.add_poe2_currency_button)
 
         # active game field
         ag_setting_label: QLabel = QLabel("Active game")
@@ -768,18 +753,6 @@ class PoEMarcutGUI(QMainWindow):
         ag_setting_label.setToolTip(ag_field_info.description or "")
         self.active_game_le: QLineEdit = QLineEdit(str(currency_settings.active_game))
         self.active_game_le.setReadOnly(True)
-        middle_layout.addWidget(ag_setting_label)
-        middle_layout.addWidget(self.active_game_le)
-
-        middle_layout.addStretch()
-        self.side_settings_layout.addLayout(middle_layout, 1)
-
-        ### right panel of settings
-        rightthird_layout: QVBoxLayout = QVBoxLayout()
-
-        blank_header: QLabel = QLabel("Currency settings")
-        blank_header.setStyleSheet("color: transparent;")
-        rightthird_layout.addWidget(blank_header)
 
         # autoupdate field
         au_row_layout: QHBoxLayout = QHBoxLayout()
@@ -791,14 +764,11 @@ class PoEMarcutGUI(QMainWindow):
         self.autoupdate_cb.setChecked(currency_settings.autoupdate)
         self.autoupdate_cb.stateChanged.connect(partial(self.process_qcb, "Currency", "autoupdate", self.autoupdate_cb))
         au_row_layout.addWidget(self.autoupdate_cb, stretch=1)
-        rightthird_layout.addLayout(au_row_layout)
 
         # poe1leagues field
-        p1l_list_layout: QVBoxLayout = QVBoxLayout()
         p1l_setting_label: QLabel = QLabel("PoE1 leagues")
         p1l_field_info = currency_settings.__class__.model_fields["poe1leagues"]
         p1l_setting_label.setToolTip(p1l_field_info.description or "")
-        p1l_list_layout.addWidget(p1l_setting_label)
 
         self.p1l_list_widget = QListWidget()
         self.p1l_list_widget.setMinimumWidth(160)
@@ -806,21 +776,16 @@ class PoEMarcutGUI(QMainWindow):
         self.p1l_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe1leagues", self.p1l_list_widget)
         )
-        p1l_list_layout.addWidget(self.p1l_list_widget)
-        rightthird_layout.addLayout(p1l_list_layout)
 
         # poe1 leagues button
         self.get_poe1_leagues_button: QPushButton = QPushButton("Get PoE1 leagues")
         self.get_poe1_leagues_button.setToolTip("Replace the PoE1 leagues with the list from GGG")
         self.get_poe1_leagues_button.clicked.connect(self.get_poe1_leagues)
-        rightthird_layout.addWidget(self.get_poe1_leagues_button)
 
         # poe2leagues field
-        p2l_list_layout: QVBoxLayout = QVBoxLayout()
         p2l_setting_label: QLabel = QLabel("PoE2 leagues")
         p2l_field_info = currency_settings.__class__.model_fields["poe2leagues"]
         p2l_setting_label.setToolTip(p2l_field_info.description or "")
-        p2l_list_layout.addWidget(p2l_setting_label)
 
         self.p2l_list_widget = QListWidget()
         self.p2l_list_widget.setMinimumWidth(160)
@@ -828,14 +793,11 @@ class PoEMarcutGUI(QMainWindow):
         self.p2l_list_widget.currentItemChanged.connect(
             partial(self.process_qlw, "Currency", "poe2leagues", self.p2l_list_widget)
         )
-        p2l_list_layout.addWidget(self.p2l_list_widget)
-        rightthird_layout.addLayout(p2l_list_layout)
 
         # poe2 leagues button
         self.get_poe2_leagues_button: QPushButton = QPushButton("Get PoE2 leagues")
         self.get_poe2_leagues_button.setToolTip("Replace the PoE2 leagues with the list from GGG")
         self.get_poe2_leagues_button.clicked.connect(self.get_poe2_leagues)
-        rightthird_layout.addWidget(self.get_poe2_leagues_button)
 
         # active league field
         al_setting_label: QLabel = QLabel("Active league")
@@ -843,10 +805,31 @@ class PoEMarcutGUI(QMainWindow):
         al_setting_label.setToolTip(al_field_info.description or "")
         self.active_league_le: QLineEdit = QLineEdit(str(currency_settings.active_league))
         self.active_league_le.setReadOnly(True)
-        rightthird_layout.addWidget(al_setting_label)
-        rightthird_layout.addWidget(self.active_league_le)
 
-        self.side_settings_layout.addLayout(rightthird_layout, 1)
+        currency_grid = QGridLayout()
+        currency_grid.setColumnStretch(0, 1)
+        currency_grid.setColumnStretch(1, 1)
+        currency_grid.addWidget(currency_settings_header, 0, 0, 1, 2)
+        currency_grid.addLayout(ahc_row_layout, 1, 0)
+        currency_grid.addLayout(au_row_layout, 1, 1)
+
+        rows = [
+            (p1c_setting_label, p1l_setting_label),
+            (self.p1c_list_widget, self.p1l_list_widget),
+            (self.add_poe1_currency_button, self.get_poe1_leagues_button),
+            (p2c_setting_label, p2l_setting_label),
+            (self.p2c_list_widget, self.p2l_list_widget),
+            (self.add_poe2_currency_button, self.get_poe2_leagues_button),
+            (ag_setting_label, al_setting_label),
+            (self.active_game_le, self.active_league_le),
+        ]
+        for row, (currency_widget, league_widget) in enumerate(rows, start=2):
+            currency_grid.addWidget(currency_widget, row, 0)
+            currency_grid.addWidget(league_widget, row, 1)
+            if isinstance(currency_widget, QListWidget):
+                currency_grid.setRowStretch(row, 1)
+
+        self.side_settings_layout.addLayout(currency_grid, 1)
 
         # React to external setting changes and update widgets
         try:

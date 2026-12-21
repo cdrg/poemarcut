@@ -82,3 +82,25 @@ def test_duplicate_controls_and_notice(tmp_path, monkeypatch, qapp):
     assert window._toast_timer.isActive()
     window._toast_timer.timeout.emit()
     assert not toast.isVisible()
+
+
+def test_currency_and_league_rows_align_when_resized(tmp_path, monkeypatch, qapp):
+    _, gui_mod = _import_gui_in_tmp(tmp_path, monkeypatch)
+    monkeypatch.setattr(gui_mod.threading, "Thread", FakeThread)
+    monkeypatch.setattr(gui_mod.keyboard, "start_listener", lambda **kwargs: object())
+    window = gui_mod.PoEMarcutGUI()
+    panel = window.settings_window
+    pairs = [
+        (window.p1c_list_widget, window.p1l_list_widget),
+        (window.add_poe1_currency_button, window.get_poe1_leagues_button),
+        (window.p2c_list_widget, window.p2l_list_widget),
+        (window.add_poe2_currency_button, window.get_poe2_leagues_button),
+        (window.active_game_le, window.active_league_le),
+    ]
+    for extra in (0, 157):
+        panel.resize(panel.minimumSizeHint().width() + extra, panel.sizeHint().height() + extra)
+        panel.layout().setGeometry(panel.rect())
+        for left, right in pairs:
+            assert left.y() == right.y()
+            assert left.height() == right.height()
+            assert left.geometry().right() < right.x()
