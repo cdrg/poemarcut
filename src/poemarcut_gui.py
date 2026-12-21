@@ -15,6 +15,7 @@ from PyQt6.QtCore import QEvent, QObject, QRegularExpression, QSignalBlocker, QS
 from PyQt6.QtGui import (
     QAction,
     QCloseEvent,
+    QCursor,
     QDoubleValidator,
     QFontDatabase,
     QIcon,
@@ -41,6 +42,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSizePolicy,
+    QSpinBox,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -170,6 +172,7 @@ class PoEMarcutGUI(QMainWindow):
     currency_data_ready = pyqtSignal(object)
     # Emitted when keyboard listener stops itself (e.g. stop_key pressed)
     hotkeys_listener_stopped = pyqtSignal()
+    price_notice = pyqtSignal(str)
     # Emitted when a GitHub update check completes: (version: str|None)
     # A non-None version indicates an update is available.
     github_update_ready = pyqtSignal(object)
@@ -241,6 +244,7 @@ class PoEMarcutGUI(QMainWindow):
 
         # Signal used to update the UI from a background thread
         self.hotkeys_listener_stopped.connect(self._on_hotkeys_listener_stopped)
+        self.price_notice.connect(self._show_price_notice)
 
         # Connect signals before starting deferred background work.
         try:
@@ -559,6 +563,33 @@ class PoEMarcutGUI(QMainWindow):
         )
         leftthird_layout.addWidget(eac_setting_label, row_idx, 0)
         leftthird_layout.addWidget(self.enter_after_cb, row_idx, 1)
+        row_idx += 1
+
+        duplicate_label = QLabel("Prevent duplicates")
+        self.duplicate_cb = QCheckBox()
+        self.duplicate_cb.setAccessibleName(duplicate_label.text())
+        self.duplicate_cb.setToolTip("Copy each item first. Shift + copy key overrides a match once.")
+        duplicate_label.setToolTip(self.duplicate_cb.toolTip())
+        self.duplicate_cb.setChecked(logic_settings.duplicate_protection)
+        self.duplicate_cb.stateChanged.connect(
+            partial(self.process_qcb, "Logic", "duplicate_protection", self.duplicate_cb)
+        )
+        leftthird_layout.addWidget(duplicate_label, row_idx, 0)
+        leftthird_layout.addWidget(self.duplicate_cb, row_idx, 1)
+        row_idx += 1
+
+        interval_label = QLabel("Duplicate interval")
+        interval_label.setToolTip("How long to remember an item after discounting it.")
+        self.duplicate_minutes = QSpinBox()
+        interval_label.setBuddy(self.duplicate_minutes)
+        self.duplicate_minutes.setRange(1, 60)
+        self.duplicate_minutes.setSuffix(" min")
+        self.duplicate_minutes.setValue(logic_settings.duplicate_minutes)
+        self.duplicate_minutes.setEnabled(self.duplicate_cb.isChecked())
+        self.duplicate_cb.toggled.connect(self.duplicate_minutes.setEnabled)
+        self.duplicate_minutes.valueChanged.connect(self._set_duplicate_minutes)
+        leftthird_layout.addWidget(interval_label, row_idx, 0)
+        leftthird_layout.addWidget(self.duplicate_minutes, row_idx, 1)
         row_idx += 1
 
         # price delay field
@@ -1263,6 +1294,13 @@ class PoEMarcutGUI(QMainWindow):
             with QSignalBlocker(self.minimum_discount_currency_combo):
                 self._set_minimum_discount_currency_selection(str(value))
             self.populate_currency_mappings()
+        elif setting == "duplicate_protection":
+            with QSignalBlocker(self.duplicate_cb):
+                self.duplicate_cb.setChecked(bool(value))
+                self.duplicate_minutes.setEnabled(bool(value))
+        elif setting == "duplicate_minutes":
+            with QSignalBlocker(self.duplicate_minutes):
+                self.duplicate_minutes.setValue(int(str(value)))
         elif setting == "enter_after_calcprice":
             with QSignalBlocker(self.enter_after_cb):
                 self.enter_after_cb.setChecked(bool(value))
@@ -1590,6 +1628,43 @@ class PoEMarcutGUI(QMainWindow):
         if a0 is not None:
             a0.accept()
 
+    def _set_duplicate_minutes(self, minutes: int) -> None:
+        self._settings_cache.logic.duplicate_minutes = minutes
+        self._schedule_persist_settings()
+
+    def _show_price_notice(self, message: str) -> None:
+        if not hasattr(self, "_price_toast"):
+            flags = Qt.WindowType
+            self._price_toast = QLabel(
+                None,
+                flags.ToolTip
+                | flags.FramelessWindowHint
+                | flags.WindowDoesNotAcceptFocus
+                | flags.WindowTransparentForInput
+                | flags.WindowStaysOnTopHint,
+            )
+            self._price_toast.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self._price_toast.setStyleSheet(
+                "background: #211d19; color: #ffe4ab; padding: 10px; border: 1px solid #977749; font-size: 13pt"
+            )
+            self._toast_timer = QTimer(self)
+            self._toast_timer.setSingleShot(True)
+            self._toast_timer.timeout.connect(self._price_toast.hide)
+        toast = self._price_toast
+        toast.setText(message)
+        toast.adjustSize()
+        pointer = QCursor.pos()
+        screen = QApplication.screenAt(pointer) or self.screen()
+        if screen:
+            area = screen.availableGeometry()
+            x = pointer.x() - toast.width() // 2
+            y = pointer.y() - toast.height() - 14
+            if y < area.top():
+                y = pointer.y() + 28
+            toast.move(max(area.left(), min(x, area.right() + 1 - toast.width())), y)
+        toast.show()
+        self._toast_timer.start(1800)
+
     def toggle_hotkeys(self) -> None:
         """Enable or disable the keyboard hotkeys listener.
 
@@ -1599,7 +1674,11 @@ class PoEMarcutGUI(QMainWindow):
         """
         if not self.hotkeys_enabled:
             try:
-                listener = keyboard.start_listener(blocking=False, on_stop=self._notify_hotkeys_listener_stopped)
+                listener = keyboard.start_listener(
+                    blocking=False,
+                    on_stop=self._notify_hotkeys_listener_stopped,
+                    notify=self.price_notice.emit,
+                )
             except (RuntimeError, OSError):
                 logger.exception("Failed to start hotkeys listener.")
                 return

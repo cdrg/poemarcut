@@ -98,6 +98,8 @@ class LogicSettings(BaseModel):
         default="chaos",
         description="The currency for the minimum discount amount.",
     )
+    duplicate_protection: bool = False
+    duplicate_minutes: int = Field(default=5, ge=1, le=60)
     enter_after_calcprice: bool = Field(
         default=True,
         description="True: press 'enter' key after calculating and pasting the new price. False: do not press 'enter' automatically",

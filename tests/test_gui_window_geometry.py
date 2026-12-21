@@ -44,3 +44,41 @@ def test_move_event_persists_client_geometry_coordinates(tmp_path: Path, monkeyp
 
     assert window.settings_manager.settings.gui.position.x == expected_geometry.x()
     assert window.settings_manager.settings.gui.position.y == expected_geometry.y()
+
+
+def test_duplicate_controls_and_notice(tmp_path, monkeypatch, qapp):
+    from PyQt6.QtCore import Qt
+
+    _, gui_mod = _import_gui_in_tmp(tmp_path, monkeypatch)
+    monkeypatch.setattr(gui_mod.threading, "Thread", FakeThread)
+    monkeypatch.setattr(gui_mod.keyboard, "start_listener", lambda **kwargs: object())
+    window = gui_mod.PoEMarcutGUI()
+    window.settings_window.adjustSize()
+    assert window.enter_after_cb.x() == window.duplicate_cb.x() == window.duplicate_minutes.x()
+    assert window.duplicate_cb.geometry().bottom() < window.duplicate_minutes.y()
+    assert window.duplicate_minutes.geometry().bottom() < window.price_delay_le.y()
+    assert not window.duplicate_minutes.isEnabled()
+    window.duplicate_cb.click()
+    assert window.duplicate_minutes.isEnabled()
+    window.duplicate_minutes.setValue(10)
+    window._flush_cached_settings()
+    logic = window.settings_manager.reload_settings().logic
+    assert logic.duplicate_protection and logic.duplicate_minutes == 10
+    area = qapp.primaryScreen().availableGeometry()
+    pointer = area.center()
+    monkeypatch.setattr(gui_mod.QCursor, "pos", lambda: pointer)
+    window.price_notice.emit("Duplicate")
+    toast = window._price_toast
+    assert toast.x() + toast.width() // 2 == pointer.x()
+    assert toast.y() + toast.height() == pointer.y() - 14
+    assert toast.font().pointSize() == 13
+    for pointer in (area.topLeft(), area.topRight()):
+        window.price_notice.emit("Already repriced. Shift+F1 to override once.")
+        assert area.contains(toast.geometry())
+        assert toast.y() > pointer.y()
+    assert toast.isVisible()
+    assert toast.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    assert toast.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    assert window._toast_timer.isActive()
+    window._toast_timer.timeout.emit()
+    assert not toast.isVisible()

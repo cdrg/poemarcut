@@ -13,6 +13,7 @@ import pyperclip
 from pynput.keyboard import Key, KeyCode, Listener
 
 from poemarcut import constants, currency, settings
+from poemarcut.duplicates import DuplicateGuard
 from poemarcut.focus import is_poe_game_window
 from poemarcut.item import Item, parse_int_price
 from poemarcut.logic import (
@@ -37,6 +38,7 @@ logger = logging.getLogger(__name__)
 _state_lock = Lock()
 _last_price: int | None = None
 _last_type: str | None = None
+_guard = DuplicateGuard(settings.SETTINGS_FILE.with_name("repriced-items.json"))
 
 # Cache parsed bindings so we don't re-parse on every key event.
 # Parsed binding format: ('special', Key) | ('char', str) | ('vk', int) | ('scan', int)
@@ -124,12 +126,21 @@ class KeyboardListenerManager:
         *,
         blocking: bool = True,
         on_stop: Callable[[], None] | None = None,
+        notify: Callable[[str], None] | None = None,
     ) -> Listener | None:
         """Start and track a `pynput` Listener with the provided parameters.
 
         Returns: the started `Listener` when `blocking` is False, otherwise
         blocks until the listener exits and returns None.
         """
+
+        _guard.clear_copy()
+        shifts: set[Key] = set()
+        deferred: Key | KeyCode | None = None
+
+        def _on_press(key: Key | KeyCode | None) -> None:
+            if key in (Key.shift, Key.shift_l, Key.shift_r):
+                shifts.add(key)
 
         def _on_release(key: Key | KeyCode | None) -> bool:
             """Wrap the module-level `on_release` used by the Listener.
@@ -141,13 +152,28 @@ class KeyboardListenerManager:
                 bool: True to continue listening, False to stop.
 
             """
-            should_continue = on_release(key=key)
+            nonlocal deferred
+            force = False
+            if key in shifts:
+                shifts.remove(key)
+                if not shifts and deferred is not None:
+                    key, deferred = deferred, None
+                    force = True
+            elif shifts and settings.settings_manager.settings.logic.duplicate_protection:
+                # Wait for Shift release so PoE receives plain Ctrl+C.
+                binding = settings.settings_manager.settings.keys.copyitem_key
+                with contextlib.suppress(ValueError):
+                    if binding_matches(key, keyorkeycode_from_str(binding)) and is_poe_game_window():
+                        deferred = key
+                        _guard.clear_copy()
+                        return True
+            should_continue = on_release(key=key, force=force, notify=notify)
             if not should_continue and on_stop is not None:
                 # Let on_stop exceptions propagate so they're visible to callers.
                 on_stop()
             return should_continue
 
-        listener = Listener(on_release=_on_release)  # type: ignore[arg-type]
+        listener = Listener(on_press=_on_press, on_release=_on_release)  # type: ignore[arg-type]
 
         with self._lock:
             self._listener = listener
@@ -207,6 +233,7 @@ def start_listener(
     *,
     blocking: bool = True,
     on_stop: Callable[[], None] | None = None,
+    notify: Callable[[str], None] | None = None,
 ) -> Listener | None:
     """Start the keyboard listener.
 
@@ -224,6 +251,7 @@ def start_listener(
     return _listener_manager.start(
         blocking=blocking,
         on_stop=on_stop,
+        notify=notify,
     )
 
 
@@ -242,11 +270,16 @@ def stop_listener() -> None:
 
 def on_release(  # noqa: C901, PLR0911, PLR0912, PLR0915
     key: Key | KeyCode | None,
+    *,
+    force: bool = False,
+    notify: Callable[[str], None] | None = None,
 ) -> bool:
     """Handle pynput key release events.
 
     Args:
         key (Key | KeyCode | None): The released key.
+        force: Allow this copy to bypass a recent match.
+        notify: Show a brief message without taking focus.
 
     Returns:
         bool: True to continue listening, False to stop.
@@ -318,17 +351,57 @@ def on_release(  # noqa: C901, PLR0911, PLR0912, PLR0915
         enter_key = _get_binding("enter_key")
         stop_key = _get_binding("stop_key")
 
+        protected = settings_manager.settings.logic.duplicate_protection
+
+        def notice(message: str) -> None:
+            logger.info(message)
+            if notify:
+                notify(message)
+
+        copy_name = key_strs["copyitem_key"].upper()
+        duplicate_message = f"Already repriced. Shift+{copy_name} to override once."
+        if not protected or (_guard.pending and _guard.pending[:2] != (game, league)):
+            _guard.clear_copy()
+
+        if protected and not _guard.pending and any(
+            binding and binding_matches(key, binding) for binding in (rightclick_key, calcprice_key)
+        ):
+            notice(duplicate_message if _guard.duplicate else f"Copy a priced item with {copy_name} first.")
+            return True
+
         if (
             copyitem_key is not None
             and isinstance(key, (Key, KeyCode))
             and binding_matches(event_key=key, binding=copyitem_key)
         ):
+            _guard.clear_copy()
+            with _state_lock:
+                _last_price, _last_type = None, None
             logger.info("Attempting to extract price and currency type from hovered item.")
             # Former "advanced item copy" ctrl+alt+c is now standard on ctrl+c on both PoE1 and PoE2.
             # Send ctrl+c to copy hovered item text to clipboard
             pyautogui.hotkey("ctrl", "c")
 
-            item = Item.from_text(text=pyperclip.paste())
+            text = pyperclip.paste()
+            item = Item.from_text(text=text)
+            if protected:
+                if not item or not item.note or not item.note.price or not item.note.currency:
+                    notice(f"No price found. Copy again with {copy_name}.")
+                    return True
+                _guard.prepare(
+                    game,
+                    league,
+                    text,
+                    settings_manager.settings.logic.duplicate_minutes,
+                    price=item.note.price,
+                    currency=item.note.currency,
+                    force=force,
+                )
+                if _guard.duplicate:
+                    notice(duplicate_message)
+                    return True
+                if force:
+                    notice("Override ready for one price change.")
             if item is not None and item.note is not None:
                 logger.info(
                     "Extracted price '%s' and currency '%s' from hovered item '%s'.",
@@ -351,6 +424,8 @@ def on_release(  # noqa: C901, PLR0911, PLR0912, PLR0915
             and isinstance(key, (Key, KeyCode))
             and binding_matches(event_key=key, binding=rightclick_key)
         ):
+            if protected and _guard.opened:
+                return True
             logger.info("Attempting to open price dialog with right click.")
             # Right click to open price dialog
             # prefer to use pydirectinput because pyautogui.rightclick doesn't work properly in the game
@@ -358,6 +433,8 @@ def on_release(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 pydirectinput.rightClick()
             else:
                 pyautogui.rightClick()  # this doesn't work on Windows, untested on other platforms
+
+            _guard.opened = protected
 
         elif (
             calcprice_key is not None
@@ -514,6 +591,8 @@ def on_release(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 )
                 pyperclip.copy(str(new_price))
                 pyautogui.hotkey("ctrl", "v")
+                if protected:
+                    _guard.pasted(new_price, next_cur_type, manual=not enter_after_calcprice)
 
                 # Change currency dropdown if currency was converted
                 if next_cur_type is not None:
@@ -557,6 +636,9 @@ def on_release(  # noqa: C901, PLR0911, PLR0912, PLR0915
                     # Press enter to confirm new price
                     pyautogui.press("enter")
             finally:
+                if protected and _guard.pending:
+                    _guard.clear_copy()
+                    notice(f"Price unchanged. Copy again with {copy_name}.")
                 # Clear persisted price/type since it was processed and is no longer valid.
                 with _state_lock:
                     _last_price, _last_type = None, None
@@ -566,7 +648,8 @@ def on_release(  # noqa: C901, PLR0911, PLR0912, PLR0915
             and isinstance(key, (Key, KeyCode))
             and binding_matches(event_key=key, binding=enter_key)
         ):
-            if not enter_after_calcprice:
+            if not enter_after_calcprice and (not protected or _guard.confirm):
+                _guard.confirm = False
                 # Press enter to confirm new price
                 pyautogui.press("enter")
         elif (
